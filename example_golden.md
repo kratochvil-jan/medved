@@ -48,25 +48,22 @@ echo "- [x] Done"
 
 ## Stdlib with Nix
 
-Medved has built-in support for parsing Nix.
+Medved has built-in support for handling Nix expressions and flakes.
 
-Passing `python-stdlib` as the command makes the code `eval()` with some functions to eval/parse nix available.
+Use `python-stdlib` as the command runner.
+
+This exposes the user script to these additional functions
 
 ### nix_eval
 
-The expression is "prepared" with the following available:
+Evaluate a user `nix` expression.
+The user can use `pkgs` from `<nixpkgs>` and `lib` in their expression.
 
-- `pkgs` - from `<nixpkgs>`
-- `lib`
-Comes with `pkgs` and `lib` available.
-
-Runs with `--impure` to alllow importing of other `nix` files relative to the local directory.
-
-Note that `--impure` is slow.
+The expression is evaluated as `--impure` importing of other `nix` files relative to the local directory.
 
 <!-- run code text
 python-stdlib
-print(nix_eval("in 1+1"))
+print(nix_eval("1+1"))
 -->
 
 ```text
@@ -74,31 +71,25 @@ print(nix_eval("in 1+1"))
 ```
 
 <!-- END -->
-
+                                                                  k
 ### nix_eval_flake
 
 Evaluate a nix flake output.
 
 Expects:
 
-- `flake_output` - name of the flake output
-  - must begin with `.#`
-- `expr` - expression to apply over that output
-  - must contain the `in` keyword. Allows the user to declare more variables in the `let` expression.
+- `flake_output` - name of the flake output - must begin with `.#`
+- `expr` - expression that is applied over the flake output
 
-The expression is "prepared" with the following available:
-
-- `pkgs` - default pkgs
-- `lib`
-
-**This is not `--impure`, so it's much faster and preferred for flake evaluation**
+The user can use `pkgs` from `<nixpkgs>` and `lib` in their expression.
+** This does not run as `--impure` so you can't use **
 
 Examples:
 
 <!-- run code text
 python-stdlib
 print(
-  nix_eval_flake(".#devShells.x86_64-linux", "in flakeOutput.default.name")
+  nix_eval_flake(".#devShells.x86_64-linux", "flakeOutput.default.name")
 )
 -->
 
@@ -111,7 +102,7 @@ nix-shell
 <!-- run code text
 python-stdlib
 print(
-  nix_eval_flake(".#nixosConfigurations.example-system", "in flakeOutput.config.networking.hostName")
+  nix_eval_flake(".#nixosConfigurations.example-system", "flakeOutput.config.networking.hostName")
 )
 -->
 
@@ -162,7 +153,7 @@ Eval a basic `nix` expression
 <!-- run code
 python-stdlib
 print(
-  nix_eval("in 1+1")
+  nix_eval("1+1")
 )
 -->
 
@@ -177,6 +168,7 @@ Import a nix file and transform the result
 <!-- run list
 python-stdlib
 expr = """\
+let
   imported-users = (import ./users.nix) { inherit lib; };
 in
   builtins.concatStringsSep "\n" (builtins.attrNames imported-users.users.users)
@@ -192,15 +184,38 @@ print(
 
 <!-- END -->
 
+Use `lib`
+
+<!-- run code
+python-stdlib
+expr = """\
+let
+  imported-users = (import ./users.nix) { inherit lib; };
+in
+  lib.concatStringsSep "\n" (lib.attrNames imported-users.users.users)
+"""
+print(
+  nix_eval(expr)
+)
+-->
+
+```None
+alice
+bob
+root
+```
+
+<!-- END -->
+
 #### `nix_eval_flake`
 
 Evaluate multiple times
 
 <!-- run list
 python-stdlib
-print(nix_eval_flake(".#legacyPackages.x86_64-linux", "in flakeOutput.hello.pname"))
-print(nix_eval_flake(".#legacyPackages.x86_64-linux", "in flakeOutput.hello.version"))
-print(nix_eval_flake(".#legacyPackages.x86_64-linux", "in flakeOutput.hello"))
+print(nix_eval_flake(".#legacyPackages.x86_64-linux", "flakeOutput.hello.pname"))
+print(nix_eval_flake(".#legacyPackages.x86_64-linux", "flakeOutput.hello.version"))
+print(nix_eval_flake(".#legacyPackages.x86_64-linux", "flakeOutput.hello"))
 -->
 
 - hello
@@ -214,6 +229,7 @@ Or combine in one nix expression for faster evaluation
 <!-- run list
 python-stdlib
 expr = """\
+let
   package = flakeOutput.hello;
 in
   builtins.concatStringsSep "\n" [ package.pname package.version package ]
