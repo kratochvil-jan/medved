@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 
 import argparse
+import asyncio
 import io
 import re
 import subprocess
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, fields
 from enum import Enum
+from os import process_cpu_count
 from pathlib import Path
 
 MEDVED = "🧸"
@@ -138,7 +141,7 @@ def ensure_newline(text: str) -> str:
     return text.strip() + "\n"
 
 
-def fmt(runnable: Runnable, stdout: str) -> str:
+def format_stdout(runnable: Runnable, stdout: str) -> str:
     match runnable.out_fmt:
         case OutFmt.CODE:
             return fmt_code(stdout, runnable.out_fmt_param)
@@ -247,7 +250,7 @@ let
         }
 
 
-def run_process(runnable: Runnable) -> str | None:
+def run_process(runnable: Runnable) -> str:
     if runnable.process == "python-stdlib":
         stdlib = Stdlib.as_dict()
 
@@ -284,8 +287,8 @@ def run_process(runnable: Runnable) -> str | None:
         ) from None
 
 
-def process_file(file: Path) -> str:
-    return process(file.read_text())
+def run_process_formatted(runnable: Runnable) -> str:
+    return format_stdout(runnable, run_process(runnable))
 
 
 def is_inside_code_block(text: str) -> bool:
@@ -293,7 +296,7 @@ def is_inside_code_block(text: str) -> bool:
     return len(list(matches)) % 2 == 1
 
 
-def process(file_text: str) -> str:
+async def process(file_text: str) -> str:
     """
     - Scan the file from top to bottom
     - Repeat:
@@ -305,66 +308,74 @@ def process(file_text: str) -> str:
             - Otherwise, paste the stdout directly after
     """
 
-    markdown = []
-
+    markdown: list[str | asyncio.Future[str]] = []
     offset = 0
-    while True:
-        match = RE_COMMENT.search(file_text, pos=offset)
-        if not match:
-            break
+    loop = asyncio.get_running_loop()
+    with ProcessPoolExecutor(process_cpu_count()) as executor:
+        while True:
+            match = RE_COMMENT.search(file_text, pos=offset)
+            if not match:
+                break
 
-        # Include everything in OG markdown until the match, including the match
-        markdown.append(file_text[offset : match.end()])
+            # Include everything in OG markdown until the match, including the match
+            markdown.append(file_text[offset : match.end()])
 
-        if is_inside_code_block(file_text[: match.start()]):
-            offset = match.end()
-            continue
+            if is_inside_code_block(file_text[: match.start()]):
+                offset = match.end()
+                continue
 
-        # Parse the matched comment regex
-        try:
-            runnable = Runnable.from_match(match)
-        except CommentRunnableParseException:
-            offset = match.end()
-            continue
+            # Parse the matched comment regex
+            try:
+                runnable = Runnable.from_match(match)
+            except CommentRunnableParseException:
+                offset = match.end()
+                continue
 
-        if runnable.cmd_type != CmdType.RUN:
-            offset = match.end()
-            continue
+            if runnable.cmd_type != CmdType.RUN:
+                offset = match.end()
+                continue
 
-        # Run the process and format the stdout
-        stdout = run_process(runnable)
-        assert stdout is not None
-        stdout = fmt(runnable, stdout)
+            markdown.append("\n")
+            markdown.append("\n")
+            # Add the Future that will return the stdout of the Runnable
+            markdown.append(
+                loop.run_in_executor(executor, run_process_formatted, runnable)
+            )
+            markdown.append("\n")
+            markdown.append(MARK_END)
 
-        # Append the formatted stdout
+            # Figure out where to jump the offset head
 
-        markdown.append("\n")
-        markdown.append("\n")
-        markdown.append(stdout)
-        markdown.append("\n")
-        markdown.append(MARK_END)
+            next_match = RE_COMMENT.search(file_text, pos=match.end())
+            marker_end = RE_MARK_END.search(
+                file_text,
+                pos=match.end(),
+                endpos=next_match.start() if next_match else sys.maxsize,
+            )
 
-        # Figure out where to jump the offset head
-
-        next_match = RE_COMMENT.search(file_text, pos=match.end())
-        marker_end = RE_MARK_END.search(
-            file_text,
-            pos=match.end(),
-            endpos=next_match.start() if next_match else sys.maxsize,
-        )
-
-        if marker_end:
-            # End marker found - jump after it
-            offset = marker_end.end()
-        else:
-            # Jump to the next comment
-            offset = match.end()
+            if marker_end:
+                # End marker found - jump after it
+                offset = marker_end.end()
+            else:
+                # Jump to the next comment
+                offset = match.end()
 
     # Reading comments is finished.
     # Include the rest of the document
     markdown.append(file_text[offset:])
 
-    return "".join(markdown)
+    resolved = await asyncio.gather(
+        *(
+            item if isinstance(item, asyncio.Future) else asyncio.sleep(0, result=item)
+            for item in markdown
+        )
+    )
+
+    return "".join(resolved)
+
+
+def process_file(file: Path) -> str:
+    return asyncio.run(process(file.read_text()))
 
 
 def main():
