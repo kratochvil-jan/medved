@@ -380,8 +380,6 @@ async def process(file_text: str) -> str:
     # Include the rest of the document
     markdown.append(file_text[offset:])
 
-    await asyncio.sleep(0)
-
     # Helper to collect the final markdown
     async def resolve(value: str | asyncio.Future[str]) -> str:
         return await value if isinstance(value, asyncio.Future) else value
