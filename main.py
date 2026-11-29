@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 
 import argparse
+import asyncio
 import io
 import re
 import subprocess
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, fields
 from enum import Enum
+from os import process_cpu_count
 from pathlib import Path
 
 MEDVED = "🧸"
@@ -27,6 +30,8 @@ RE_COMMENT = re.compile(
 )
 MARK_END = "<!-- END -->"
 RE_MARK_END = re.compile(MARK_END)
+
+process_pool = ProcessPoolExecutor(process_cpu_count())
 
 
 class CmdType(Enum):
@@ -83,7 +88,7 @@ class RunnableException(Exception):
 
 
 class RunnableExecException(RunnableException):
-    def __init__(self, runnable: Runnable, e: Exception, command: str, stderr: str):
+    def __init__(self, runnable: Runnable, command: str, stderr: str):
         parts = [("command:", command), ("stderr:", stderr.strip())]
         super().__init__(runnable, "Python exec raised exception", parts)
 
@@ -92,7 +97,7 @@ class RunnableSubprocessException(RunnableException):
     def __init__(
         self,
         runnable: Runnable,
-        e: subprocess.CalledProcessError,
+        returncode: int,
         command: str,
         stdin: str,
         stderr: str,
@@ -100,7 +105,7 @@ class RunnableSubprocessException(RunnableException):
         parts = [("command", command), ("stdin", stdin), ("stderr", stderr)]
         super().__init__(
             runnable,
-            f"Command failed with exit code {e.returncode}",
+            f"Command failed with exit code {returncode}",
             parts,
         )
 
@@ -138,7 +143,7 @@ def ensure_newline(text: str) -> str:
     return text.strip() + "\n"
 
 
-def fmt(runnable: Runnable, stdout: str) -> str:
+def format_stdout(runnable: Runnable, stdout: str) -> str:
     match runnable.out_fmt:
         case OutFmt.CODE:
             return fmt_code(stdout, runnable.out_fmt_param)
@@ -247,45 +252,59 @@ let
         }
 
 
-def run_process(runnable: Runnable) -> str | None:
-    if runnable.process == "python-stdlib":
-        stdlib = Stdlib.as_dict()
+def runnable_exec(runnable: Runnable) -> str:
+    stdlib = Stdlib.as_dict()
 
-        stdout = io.StringIO()
-        stderr = io.StringIO()
-        try:
-            with redirect_stdout(stdout), redirect_stderr(stderr):
-                # ruff: ignore [S102]
-                exec(runnable.process_stdin, globals=stdlib)
-            return stdout.getvalue().strip()
-        except subprocess.CalledProcessError as e:
-            raise RunnableExecException(
-                runnable, e, e.cmd, stderr.getvalue().strip()
-            ) from None
-
+    stdout = io.StringIO()
+    stderr = io.StringIO()
     try:
-        result = subprocess.run(
-            runnable.process,
-            input=runnable.process_stdin,
-            text=True,
-            shell=True,
-            capture_output=True,
-            check=True,
-        )
-        return result.stdout or ""
-
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            # ruff: ignore [S102]
+            exec(runnable.process_stdin, globals=stdlib)
+        return stdout.getvalue().strip()
     except subprocess.CalledProcessError as e:
-        raise RunnableSubprocessException(
-            runnable,
-            e,
-            e.cmd,
-            runnable.process_stdin,
-            e.stderr.strip() if e.stderr else "",
+        raise RunnableExecException(
+            runnable, e.cmd, stderr.getvalue().strip()
         ) from None
 
 
-def process_file(file: Path) -> str:
-    return process(file.read_text())
+async def run_process(runnable: Runnable) -> str:
+    if runnable.process == "python-stdlib":
+        loop = asyncio.get_running_loop()
+        # For `exec` calls, spawn a new process each
+        return await loop.run_in_executor(
+            process_pool,
+            runnable_exec,
+            runnable,
+        )
+
+    process = await asyncio.create_subprocess_exec(
+        runnable.process,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await process.communicate(runnable.process_stdin.encode())
+
+    # Process has already returned after communicate(),
+    # so it must have returned something
+    assert process.returncode is not None
+
+    if process.returncode != 0:
+        raise RunnableSubprocessException(
+            runnable,
+            process.returncode,
+            runnable.process,
+            runnable.process_stdin,
+            stderr.decode().strip() if stderr else "",
+        ) from None
+
+    return stdout.decode() or ""
+
+
+async def run_process_formatted(runnable: Runnable) -> str:
+    result = await run_process(runnable)
+    return format_stdout(runnable, result)
 
 
 def is_inside_code_block(text: str) -> bool:
@@ -293,7 +312,11 @@ def is_inside_code_block(text: str) -> bool:
     return len(list(matches)) % 2 == 1
 
 
-def process(file_text: str) -> str:
+async def process_file(file: Path) -> str:
+    return await process(file.read_text())
+
+
+async def process(file_text: str) -> str:
     """
     - Scan the file from top to bottom
     - Repeat:
@@ -305,8 +328,7 @@ def process(file_text: str) -> str:
             - Otherwise, paste the stdout directly after
     """
 
-    markdown = []
-
+    markdown: list[str | asyncio.Future[str]] = []
     offset = 0
     while True:
         match = RE_COMMENT.search(file_text, pos=offset)
@@ -331,16 +353,10 @@ def process(file_text: str) -> str:
             offset = match.end()
             continue
 
-        # Run the process and format the stdout
-        stdout = run_process(runnable)
-        assert stdout is not None
-        stdout = fmt(runnable, stdout)
-
-        # Append the formatted stdout
-
         markdown.append("\n")
         markdown.append("\n")
-        markdown.append(stdout)
+        # Add the Future that will return the stdout of the Runnable
+        markdown.append(asyncio.create_task(run_process_formatted(runnable)))
         markdown.append("\n")
         markdown.append(MARK_END)
 
@@ -364,7 +380,25 @@ def process(file_text: str) -> str:
     # Include the rest of the document
     markdown.append(file_text[offset:])
 
-    return "".join(markdown)
+    # Helper to collect the final markdown
+    async def resolve(value: str | asyncio.Future[str]) -> str:
+        return await value if isinstance(value, asyncio.Future) else value
+
+    resolved = await asyncio.gather(*(resolve(x) for x in markdown))
+
+    return "".join(resolved)
+
+
+async def medved_file(args: argparse.Namespace, file: Path) -> None:
+    try:
+        processed = await process_file(file)
+    except RunnableException as e:
+        print(e, file=sys.stderr)
+        sys.exit(1)
+    if args.replace:
+        file.write_text(processed)
+    else:
+        print(processed, end="")
 
 
 def main():
@@ -380,15 +414,7 @@ def main():
 
     for filename in args.filenames:
         assert isinstance(filename, Path)
-
-        try:
-            processed = process_file(filename)
-        except RunnableException as e:
-            print(e, file=sys.stderr)
-            sys.exit(1)
-        print(processed, end="")
-        if args.replace:
-            filename.write_text(processed)
+        asyncio.run(medved_file(args, filename))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import asyncio
 import sys
 
 import pytest
@@ -203,7 +204,7 @@ def test_fmt():
 ```python
 text out
 ```
-""" == fmt(runnable, "text out\n")
+""" == format_stdout(runnable, "text out\n")
 
     runnable = Runnable(
         CmdType.RUN, OutFmt.LIST, "", "whatever", "whatever", "whatever"
@@ -212,7 +213,7 @@ text out
     assert """\
 - line1
 - line2
-""" == fmt(runnable, "line1\nline2\n")
+""" == format_stdout(runnable, "line1\nline2\n")
 
     # No formatting applied
     runnable = Runnable(
@@ -222,7 +223,7 @@ text out
     assert """\
 line1
 line2
-""" == fmt(runnable, "line1\nline2\n")
+""" == format_stdout(runnable, "line1\nline2\n")
 
 
 def test_fmt_code():
@@ -257,19 +258,22 @@ def test_strip_quotes():
 
 def test_process_err():
     with pytest.raises(RunnableSubprocessException):
-        process(
-            """\
+        asyncio.run(
+            process(
+                """\
 <!-- run code shell
 bash
 exit 1
 -->
 """
+            )
         )
 
 
 def test_process_ignored_code_block():
-    result = process(
-        """\
+    result = asyncio.run(
+        process(
+            """\
 ```markdown
 <!-- run code shell
 this text is ignored because its in a code block
@@ -281,6 +285,7 @@ bash
 echo hello
 -->
 """
+        )
     )
 
     assert (
@@ -316,7 +321,7 @@ print(nix_eval("in 1+1"))
 """
     )
 
-    assert "2" == run_process(runnable)
+    assert "2" == asyncio.run(run_process(runnable))
 
 
 def test_python_stdlib_nix_eval_flake_on_nixos():
@@ -332,7 +337,7 @@ print(nix_eval_flake(".#nixosConfigurations.example-system", "in flakeOutput.con
 """
     )
 
-    assert "example-hostname" == run_process(runnable)
+    assert "example-hostname" == asyncio.run(run_process(runnable))
 
 
 def test_python_stdlib_nix_eval_flake_on_devshell():
@@ -349,7 +354,7 @@ print(nix_eval_flake(".#devShells.x86_64-linux", "in flakeOutput.default.name"))
 """
     )
 
-    assert "nix-shell" == run_process(runnable)
+    assert "nix-shell" == asyncio.run(run_process(runnable))
 
 
 def test_python_stdlib_nix_eval_flake_slow():
@@ -366,18 +371,18 @@ print(nix_eval_flake_slow("in flake.outputs.devShells.${system}.default.name"))
 """
     )
 
-    assert "nix-shell" == run_process(runnable)
+    assert "nix-shell" == asyncio.run(run_process(runnable))
 
 
 def test_zz_process_file():  # zz to make sure it's the last test
-    result = process_file(Path("./example.md"))
+    result = asyncio.run(process_file(Path("./example.md")))
     golden = Path("./example_golden.md").read_text()
 
     assert golden == result
 
     # process it again, the output should not change
 
-    again = process(result)
+    again = asyncio.run(process(result))
     assert again == golden == result
 
 
