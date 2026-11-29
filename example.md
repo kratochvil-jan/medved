@@ -39,35 +39,23 @@ This exposes the user script to these additional functions
 
 ### nix_eval
 
-Evaluate a user `nix` expression.
-The user can use `pkgs` from `<nixpkgs>` and `lib` in their expression.
-
-The expression is evaluated as `--impure` importing of other `nix` files relative to the local directory.
+<!-- run text
+python
+import main
+print(main.Stdlib.nix_eval.__doc__)
+-->
 
 <!-- run code text
 python-stdlib
 print(nix_eval("1+1"))
 -->
-                                                                  k
+
 ### nix_eval_flake
 
-Evaluate a nix flake output.
-
-Expects:
-
-- `flake_output` - name of the flake output - must begin with `.#`
-- `expr` - expression that is applied over the flake output
-
-The user can use `pkgs` from `<nixpkgs>` and `lib` in their expression.
-** This does not run as `--impure` so you can't use **
-
-Examples:
-
-<!-- run code text
-python-stdlib
-print(
-  nix_eval_flake(".#devShells.x86_64-linux", "flakeOutput.default.name")
-)
+<!-- run text
+python
+import main
+print(main.Stdlib.nix_eval_flake.__doc__)
 -->
 
 <!-- run code text

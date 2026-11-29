@@ -195,10 +195,15 @@ class Stdlib:
     def nix_eval_flake(self, flake_output: str, user_expr: str) -> str:
         """
         Eval a Nix flake output.
-        The `user_expr` is a valid Nix expression,
-        which is curried to provide `pkgs` and `lib` from `<nixpkgs>`.
-        The `user_expr` is applied to the flake output, passed to the `user_expr` as `flakeOutput`.
-        Does NOT allow importing of files in relative path.
+
+        Expects:
+        - `flake_output` - name of the flake output - must begin with `.#`
+        - `expr` - expression that is applied over the flake output,
+            - it is curried to provide `pkgs` and `lib` from `<nixpkgs>`.
+
+        The flake output is passed to the `user_expr` as `flakeOutput`.
+
+        Runs as `--impure` to allow importing of user files in relative path.
         """
 
         expr = f"""\
@@ -211,14 +216,17 @@ in
         userEval {{ inherit flakeOutput pkgs lib; }}
     ) ({{ flakeOutput, pkgs, lib }}: {user_expr})
 """
-        args = ["nix", "eval", "--raw", f"{flake_output}", "--apply", expr]
+        args = ["nix", "eval", "--impure", f"{flake_output}", "--apply", expr]
         return self._run(args)
 
     def nix_eval(self, user_expr: str) -> str:
         """
         Eval a generic Nix expression.
-        The `user_expr` is a valid Nix expression,
-        which is curried to provide `pkgs` and `lib` from `<nixpkgs>`.
+
+        Expects:
+        - `expr` - expression to evaluate
+            - it is curried to provide `pkgs` and `lib` from `<nixpkgs>`.
+
         Runs as `--impure` to allow importing of user files in relative path.
         """
 

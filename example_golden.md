@@ -56,10 +56,21 @@ This exposes the user script to these additional functions
 
 ### nix_eval
 
-Evaluate a user `nix` expression.
-The user can use `pkgs` from `<nixpkgs>` and `lib` in their expression.
+<!-- run text
+python
+import main
+print(main.Stdlib.nix_eval.__doc__)
+-->
 
-The expression is evaluated as `--impure` importing of other `nix` files relative to the local directory.
+Eval a generic Nix expression.
+
+Expects:
+- `expr` - expression to evaluate
+    - it is curried to provide `pkgs` and `lib` from `<nixpkgs>`.
+
+Runs as `--impure` to allow importing of user files in relative path.
+
+<!-- END -->
 
 <!-- run code text
 python-stdlib
@@ -71,31 +82,25 @@ print(nix_eval("1+1"))
 ```
 
 <!-- END -->
-                                                                  k
+
 ### nix_eval_flake
 
-Evaluate a nix flake output.
-
-Expects:
-
-- `flake_output` - name of the flake output - must begin with `.#`
-- `expr` - expression that is applied over the flake output
-
-The user can use `pkgs` from `<nixpkgs>` and `lib` in their expression.
-** This does not run as `--impure` so you can't use **
-
-Examples:
-
-<!-- run code text
-python-stdlib
-print(
-  nix_eval_flake(".#devShells.x86_64-linux", "flakeOutput.default.name")
-)
+<!-- run text
+python
+import main
+print(main.Stdlib.nix_eval_flake.__doc__)
 -->
 
-```text
-nix-shell
-```
+Eval a Nix flake output.
+
+Expects:
+- `flake_output` - name of the flake output - must begin with `.#`
+- `expr` - expression that is applied over the flake output,
+    - it is curried to provide `pkgs` and `lib` from `<nixpkgs>`.
+
+The flake output is passed to the `user_expr` as `flakeOutput`.
+
+Runs as `--impure` to allow importing of user files in relative path.
 
 <!-- END -->
 
@@ -220,7 +225,7 @@ print(nix_eval_flake(".#legacyPackages.x86_64-linux", "flakeOutput.hello"))
 
 - hello
 - 2.12.3
-- /nix/store/5z2yp3ysx8476c8g5w25b0smlgkjvaq3-hello-2.12.3
+- «derivation /nix/store/cnraiw0hbdl6jzdhbkn8dah2hqj7xgij-hello-2.12.3.drv»
 
 <!-- END -->
 
