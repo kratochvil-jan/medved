@@ -321,7 +321,7 @@ print(nix_eval("in 1+1"))
 """
     )
 
-    assert "2" == run_process(runnable)
+    assert "2" == asyncio.run(run_process(runnable))
 
 
 def test_python_stdlib_nix_eval_flake_on_nixos():
@@ -337,7 +337,7 @@ print(nix_eval_flake(".#nixosConfigurations.example-system", "in flakeOutput.con
 """
     )
 
-    assert "example-hostname" == run_process(runnable)
+    assert "example-hostname" == asyncio.run(run_process(runnable))
 
 
 def test_python_stdlib_nix_eval_flake_on_devshell():
@@ -354,7 +354,7 @@ print(nix_eval_flake(".#devShells.x86_64-linux", "in flakeOutput.default.name"))
 """
     )
 
-    assert "nix-shell" == run_process(runnable)
+    assert "nix-shell" == asyncio.run(run_process(runnable))
 
 
 def test_python_stdlib_nix_eval_flake_slow():
@@ -371,11 +371,11 @@ print(nix_eval_flake_slow("in flake.outputs.devShells.${system}.default.name"))
 """
     )
 
-    assert "nix-shell" == run_process(runnable)
+    assert "nix-shell" == asyncio.run(run_process(runnable))
 
 
 def test_zz_process_file():  # zz to make sure it's the last test
-    result = process_file(Path("./example.md"))
+    result = asyncio.run(process_file(Path("./example.md")))
     golden = Path("./example_golden.md").read_text()
 
     assert golden == result

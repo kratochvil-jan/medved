@@ -88,7 +88,7 @@ class RunnableException(Exception):
 
 
 class RunnableExecException(RunnableException):
-    def __init__(self, runnable: Runnable, e: Exception, command: str, stderr: str):
+    def __init__(self, runnable: Runnable, command: str, stderr: str):
         parts = [("command:", command), ("stderr:", stderr.strip())]
         super().__init__(runnable, "Python exec raised exception", parts)
 
@@ -97,7 +97,7 @@ class RunnableSubprocessException(RunnableException):
     def __init__(
         self,
         runnable: Runnable,
-        e: subprocess.CalledProcessError,
+        returncode: int,
         command: str,
         stdin: str,
         stderr: str,
@@ -105,7 +105,7 @@ class RunnableSubprocessException(RunnableException):
         parts = [("command", command), ("stdin", stdin), ("stderr", stderr)]
         super().__init__(
             runnable,
-            f"Command failed with exit code {e.returncode}",
+            f"Command failed with exit code {returncode}",
             parts,
         )
 
@@ -264,7 +264,7 @@ def runnable_exec(runnable: Runnable) -> str:
         return stdout.getvalue().strip()
     except subprocess.CalledProcessError as e:
         raise RunnableExecException(
-            runnable, e, e.cmd, stderr.getvalue().strip()
+            runnable, e.cmd, stderr.getvalue().strip()
         ) from None
 
 
@@ -278,24 +278,28 @@ async def run_process(runnable: Runnable) -> str:
             runnable,
         )
 
-    try:
-        process = await asyncio.create_subprocess_exec(
-            runnable.process,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, _ = await process.communicate(runnable.process_stdin.encode())
-        return stdout.decode() or ""
+    process = await asyncio.create_subprocess_exec(
+        runnable.process,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await process.communicate(runnable.process_stdin.encode())
 
-    except subprocess.CalledProcessError as e:
+    # Process has already returned after communicate(),
+    # so it must have returned something
+    assert process.returncode is not None
+
+    if process.returncode != 0:
         raise RunnableSubprocessException(
             runnable,
-            e,
-            e.cmd,
+            process.returncode,
+            runnable.process,
             runnable.process_stdin,
-            e.stderr.strip() if e.stderr else "",
+            stderr.decode().strip() if stderr else "",
         ) from None
+
+    return stdout.decode() or ""
 
 
 async def run_process_formatted(runnable: Runnable) -> str:
