@@ -31,7 +31,7 @@ RE_COMMENT = re.compile(
 MARK_END = "<!-- END -->"
 RE_MARK_END = re.compile(MARK_END)
 
-process_pool = ProcessPoolExecutor(process_cpu_count())
+PROCESS_POOL = ProcessPoolExecutor(process_cpu_count())
 
 
 class CmdType(Enum):
@@ -172,14 +172,10 @@ def strip_quotes(text: str) -> str:
 
 
 class Stdlib:
-    def _wrap_eval(self, eval: str) -> str:
-        return f"nix eval --impure --expr '{eval}'"
-
-    def _run(self, process: str) -> str:
+    def _run(self, args: list[str]) -> str:
         result = subprocess.run(
-            process,
+            args,
             text=True,
-            shell=True,
             check=False,
             capture_output=True,
         )
@@ -189,56 +185,62 @@ class Stdlib:
         if result.returncode != 0:
             raise subprocess.CalledProcessError(
                 result.returncode,
-                process,
+                " ".join(args),
                 output=result.stdout,
                 stderr=result.stderr,
             )
 
         return strip_quotes(result.stdout.strip()).replace("\\n", "\n")
 
-    def nix_eval_flake(self, flake_output: str, eval: str) -> str:
-        process = f"""\
-nix eval --raw '{flake_output}' --apply '
-flakeOutput:
-    let
-        inherit (flakeOutput) pkgs;
-        inherit (pkgs) lib;
-    {eval}
-'
-"""
-
-        return self._run(process)
-
-    def nix_eval_flake_slow(
-        self, eval: str, pkgs=False, nixpkgs: str = "nixpkgs"
-    ) -> str:
+    def nix_eval_flake(self, flake_output: str, user_expr: str) -> str:
         """
-        This imports the flake in `--impure`, so it's very slow
+        Eval a Nix flake output.
+
+        Expects:
+        - `flake_output` - name of the flake output - must begin with `.#`
+        - `expr` - expression that is applied over the flake output,
+            - it is curried to provide `pkgs` and `lib` from `<nixpkgs>`.
+
+        The flake output is passed to the `user_expr` as `flakeOutput`.
+
+        Runs as `--impure` to allow importing of user files in relative path.
         """
 
-        expr_pkgs = (
-            f"pkgs = import flake.inputs.{nixpkgs} {{ inherit system; }};"
-            if pkgs and nixpkgs
-            else ""
-        )
         expr = f"""\
+flakeOutput:
 let
-    flake = builtins.getFlake (toString ./.);
-    system = builtins.currentSystem;
-    lib = flake.inputs.nixpkgs.lib;
-    {expr_pkgs}
-    {eval}
+    inherit (flakeOutput) pkgs;
+    inherit (pkgs) lib;
+in
+    (userEval:
+        userEval {{ inherit flakeOutput pkgs lib; }}
+    ) ({{ flakeOutput, pkgs, lib }}: {user_expr})
 """
-        return self._run(self._wrap_eval(expr))
+        args = ["nix", "eval", "--impure", f"{flake_output}", "--apply", expr]
+        return self._run(args)
 
-    def nix_eval(self, expr: str) -> str:
-        process = f"""\
+    def nix_eval(self, user_expr: str) -> str:
+        """
+        Eval a generic Nix expression.
+
+        Expects:
+        - `expr` - expression to evaluate
+            - it is curried to provide `pkgs` and `lib` from `<nixpkgs>`.
+
+        Runs as `--impure` to allow importing of user files in relative path.
+        """
+
+        expr = f"""\
 let
     pkgs = import <nixpkgs>{{}};
     lib = pkgs.lib;
-    {expr}
+in
+    (userEval:
+        userEval {{ inherit pkgs lib; }}
+    ) ({{ pkgs, lib }}: {user_expr})
 """
-        return self._run(self._wrap_eval(process))
+        args = ["nix", "eval", "--impure", "--expr", expr]
+        return self._run(args)
 
     @staticmethod
     def as_dict():
@@ -273,7 +275,7 @@ async def run_process(runnable: Runnable) -> str:
         loop = asyncio.get_running_loop()
         # For `exec` calls, spawn a new process each
         return await loop.run_in_executor(
-            process_pool,
+            PROCESS_POOL,
             runnable_exec,
             runnable,
         )

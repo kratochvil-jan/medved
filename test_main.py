@@ -316,7 +316,7 @@ def test_python_stdlib_nix_eval():
         """\
 <!-- run code nix
 python-stdlib
-print(nix_eval("in 1+1"))
+print(nix_eval("1+1"))
 -->
 """
     )
@@ -332,7 +332,7 @@ def test_python_stdlib_nix_eval_flake_on_nixos():
         """\
 <!-- run code nix
 python-stdlib
-print(nix_eval_flake(".#nixosConfigurations.example-system", "in flakeOutput.config.networking.hostName"))
+print(nix_eval_flake(".#nixosConfigurations.example-system", "let config = flakeOutput.config; in config.networking.hostName"))
 -->
 """
     )
@@ -349,24 +349,7 @@ def test_python_stdlib_nix_eval_flake_on_devshell():
         """\
 <!-- run code nix
 python-stdlib
-print(nix_eval_flake(".#devShells.x86_64-linux", "in flakeOutput.default.name"))
--->
-"""
-    )
-
-    assert "nix-shell" == asyncio.run(run_process(runnable))
-
-
-def test_python_stdlib_nix_eval_flake_slow():
-    """
-    The SLOW nix_eval_flake variant (using --impure)
-    """
-
-    runnable = search_comment(
-        """\
-<!-- run code nix
-python-stdlib
-print(nix_eval_flake_slow("in flake.outputs.devShells.${system}.default.name"))
+print(nix_eval_flake(".#devShells.x86_64-linux", "flakeOutput.default.name"))
 -->
 """
     )
