@@ -31,6 +31,8 @@ RE_COMMENT = re.compile(
 MARK_END = "<!-- END -->"
 RE_MARK_END = re.compile(MARK_END)
 
+process_pool = ProcessPoolExecutor(process_cpu_count())
+
 
 class CmdType(Enum):
     RUN = "run"
@@ -250,32 +252,41 @@ let
         }
 
 
-def run_process(runnable: Runnable) -> str:
-    if runnable.process == "python-stdlib":
-        stdlib = Stdlib.as_dict()
+def runnable_exec(runnable: Runnable) -> str:
+    stdlib = Stdlib.as_dict()
 
-        stdout = io.StringIO()
-        stderr = io.StringIO()
-        try:
-            with redirect_stdout(stdout), redirect_stderr(stderr):
-                # ruff: ignore [S102]
-                exec(runnable.process_stdin, globals=stdlib)
-            return stdout.getvalue().strip()
-        except subprocess.CalledProcessError as e:
-            raise RunnableExecException(
-                runnable, e, e.cmd, stderr.getvalue().strip()
-            ) from None
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    try:
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            # ruff: ignore [S102]
+            exec(runnable.process_stdin, globals=stdlib)
+        return stdout.getvalue().strip()
+    except subprocess.CalledProcessError as e:
+        raise RunnableExecException(
+            runnable, e, e.cmd, stderr.getvalue().strip()
+        ) from None
+
+
+async def run_process(runnable: Runnable) -> str:
+    if runnable.process == "python-stdlib":
+        loop = asyncio.get_running_loop()
+        # For `exec` calls, spawn a new process each
+        return await loop.run_in_executor(
+            process_pool,
+            runnable_exec,
+            runnable,
+        )
 
     try:
-        result = subprocess.run(
+        process = await asyncio.create_subprocess_exec(
             runnable.process,
-            input=runnable.process_stdin,
-            text=True,
-            shell=True,
-            capture_output=True,
-            check=True,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
-        return result.stdout or ""
+        stdout, _ = await process.communicate(runnable.process_stdin.encode())
+        return stdout.decode() or ""
 
     except subprocess.CalledProcessError as e:
         raise RunnableSubprocessException(
@@ -287,13 +298,18 @@ def run_process(runnable: Runnable) -> str:
         ) from None
 
 
-def run_process_formatted(runnable: Runnable) -> str:
-    return format_stdout(runnable, run_process(runnable))
+async def run_process_formatted(runnable: Runnable) -> str:
+    result = await run_process(runnable)
+    return format_stdout(runnable, result)
 
 
 def is_inside_code_block(text: str) -> bool:
     matches = RE_CODE_BLOCK.finditer(text, 0)
     return len(list(matches)) % 2 == 1
+
+
+async def process_file(file: Path) -> str:
+    return await process(file.read_text())
 
 
 async def process(file_text: str) -> str:
@@ -310,72 +326,77 @@ async def process(file_text: str) -> str:
 
     markdown: list[str | asyncio.Future[str]] = []
     offset = 0
-    loop = asyncio.get_running_loop()
-    with ProcessPoolExecutor(process_cpu_count()) as executor:
-        while True:
-            match = RE_COMMENT.search(file_text, pos=offset)
-            if not match:
-                break
+    while True:
+        match = RE_COMMENT.search(file_text, pos=offset)
+        if not match:
+            break
 
-            # Include everything in OG markdown until the match, including the match
-            markdown.append(file_text[offset : match.end()])
+        # Include everything in OG markdown until the match, including the match
+        markdown.append(file_text[offset : match.end()])
 
-            if is_inside_code_block(file_text[: match.start()]):
-                offset = match.end()
-                continue
+        if is_inside_code_block(file_text[: match.start()]):
+            offset = match.end()
+            continue
 
-            # Parse the matched comment regex
-            try:
-                runnable = Runnable.from_match(match)
-            except CommentRunnableParseException:
-                offset = match.end()
-                continue
+        # Parse the matched comment regex
+        try:
+            runnable = Runnable.from_match(match)
+        except CommentRunnableParseException:
+            offset = match.end()
+            continue
 
-            if runnable.cmd_type != CmdType.RUN:
-                offset = match.end()
-                continue
+        if runnable.cmd_type != CmdType.RUN:
+            offset = match.end()
+            continue
 
-            markdown.append("\n")
-            markdown.append("\n")
-            # Add the Future that will return the stdout of the Runnable
-            markdown.append(
-                loop.run_in_executor(executor, run_process_formatted, runnable)
-            )
-            markdown.append("\n")
-            markdown.append(MARK_END)
+        markdown.append("\n")
+        markdown.append("\n")
+        # Add the Future that will return the stdout of the Runnable
+        markdown.append(asyncio.create_task(run_process_formatted(runnable)))
+        markdown.append("\n")
+        markdown.append(MARK_END)
 
-            # Figure out where to jump the offset head
+        # Figure out where to jump the offset head
 
-            next_match = RE_COMMENT.search(file_text, pos=match.end())
-            marker_end = RE_MARK_END.search(
-                file_text,
-                pos=match.end(),
-                endpos=next_match.start() if next_match else sys.maxsize,
-            )
+        next_match = RE_COMMENT.search(file_text, pos=match.end())
+        marker_end = RE_MARK_END.search(
+            file_text,
+            pos=match.end(),
+            endpos=next_match.start() if next_match else sys.maxsize,
+        )
 
-            if marker_end:
-                # End marker found - jump after it
-                offset = marker_end.end()
-            else:
-                # Jump to the next comment
-                offset = match.end()
+        if marker_end:
+            # End marker found - jump after it
+            offset = marker_end.end()
+        else:
+            # Jump to the next comment
+            offset = match.end()
 
     # Reading comments is finished.
     # Include the rest of the document
     markdown.append(file_text[offset:])
 
-    resolved = await asyncio.gather(
-        *(
-            item if isinstance(item, asyncio.Future) else asyncio.sleep(0, result=item)
-            for item in markdown
-        )
-    )
+    await asyncio.sleep(0)
+
+    # Helper to collect the final markdown
+    async def resolve(value: str | asyncio.Future[str]) -> str:
+        return await value if isinstance(value, asyncio.Future) else value
+
+    resolved = await asyncio.gather(*(resolve(x) for x in markdown))
 
     return "".join(resolved)
 
 
-def process_file(file: Path) -> str:
-    return asyncio.run(process(file.read_text()))
+async def medved_file(args: argparse.Namespace, file: Path) -> None:
+    try:
+        processed = await process_file(file)
+    except RunnableException as e:
+        print(e, file=sys.stderr)
+        sys.exit(1)
+    if args.replace:
+        file.write_text(processed)
+    else:
+        print(processed, end="")
 
 
 def main():
@@ -391,15 +412,7 @@ def main():
 
     for filename in args.filenames:
         assert isinstance(filename, Path)
-
-        try:
-            processed = process_file(filename)
-        except RunnableException as e:
-            print(e, file=sys.stderr)
-            sys.exit(1)
-        print(processed, end="")
-        if args.replace:
-            filename.write_text(processed)
+        asyncio.run(medved_file(args, filename))
 
 
 if __name__ == "__main__":
