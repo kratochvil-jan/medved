@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import io
 import re
+import shlex
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -185,7 +186,7 @@ class Stdlib:
         if result.returncode != 0:
             raise subprocess.CalledProcessError(
                 result.returncode,
-                " ".join(args),
+                shlex.join(args),
                 output=result.stdout,
                 stderr=result.stderr,
             )
@@ -216,7 +217,7 @@ in
         userEval {{ inherit flakeOutput pkgs lib; }}
     ) ({{ flakeOutput, pkgs, lib }}: {user_expr})
 """
-        args = ["nix", "eval", "--impure", f"{flake_output}", "--apply", expr]
+        args = ["nix", "eval", "--impure", flake_output, "--apply", expr]
         return self._run(args)
 
     def nix_eval(self, user_expr: str) -> str:
