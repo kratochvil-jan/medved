@@ -142,12 +142,7 @@ in
   users.users = {
     "root" = { };
   }
-  // lib.mapAttrs
-    (
-      name: user:
-        user
-    )
-    users;
+  // lib.mapAttrs (name: user: user) users;
 }
 ```
 

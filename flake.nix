@@ -1,5 +1,5 @@
 {
-  description = "Medved";
+  description = "Markdown preprocessor with Nix support";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";

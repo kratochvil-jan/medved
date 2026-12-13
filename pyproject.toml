@@ -1,7 +1,7 @@
 [project]
 name = "medved"
 version = "0.1.0"
-description = "Markdown preprocessor with Nix stupport"
+description = "Markdown preprocessor with Nix support"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = []
