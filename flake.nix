@@ -8,34 +8,40 @@
   outputs =
     { nixpkgs, ... }:
     let
-      inherit (nixpkgs) lib;
-      forAllSystems = lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
-    in
-    {
-      packages = forAllSystems (
+      overlay = final: prev: {
+        medved = final.writeShellApplication {
+          name = "medved";
+          runtimeInputs = [ final.python314 ];
+          text = ''
+            exec python ${./medved.py} "$@"
+          '';
+        };
+      };
+
+      systems = nixpkgs.lib.systems.flakeExposed;
+      forAllSystems = f: nixpkgs.lib.genAttrs systems (
         system:
         let
-          pkgs = nixpkgs.legacyPackages.${system};
-        in
-        rec
-        {
-          medved = pkgs.writeShellApplication {
-            name = "medved";
-            runtimeInputs = [ pkgs.python314 ];
-            text = ''
-              exec python ${./medved.py} "$@"
-            '';
+          pkgs = import nixpkgs {
+            inherit system;
+            overlays = [ overlay ];
           };
-          default = medved;
-        }
+        in
+        f pkgs system
+      );
+    in
+    {
+      overlays.default = overlay;
+
+      packages = forAllSystems (
+        pkgs: system:
+          {
+            default = pkgs.medved;
+          }
       );
 
       devShells = forAllSystems (
-        system:
-        let
-          pkgs = nixpkgs.legacyPackages.${system};
-        in
-        {
+        pkgs: system: {
           default = pkgs.mkShell {
             packages = [
               pkgs.python314
@@ -56,9 +62,7 @@
 
       legacyPackages = forAllSystems
         (
-          system:
-          let pkgs = nixpkgs.legacyPackages.${system};
-          in pkgs
+          pkgs: system: pkgs
         );
 
       nixosConfigurations.example-system = nixpkgs.lib.nixosSystem {
