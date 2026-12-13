@@ -41,8 +41,8 @@ This exposes the user script to these additional functions
 
 <!-- run text
 python
-import main
-print(main.Stdlib.nix_eval.__doc__)
+import medved
+print(medved.Stdlib.nix_eval.__doc__)
 -->
 
 <!-- run code text
@@ -54,8 +54,8 @@ print(nix_eval("1+1"))
 
 <!-- run text
 python
-import main
-print(main.Stdlib.nix_eval_flake.__doc__)
+import medved
+print(medved.Stdlib.nix_eval_flake.__doc__)
 -->
 
 <!-- run code text

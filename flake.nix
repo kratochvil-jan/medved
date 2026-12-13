@@ -1,5 +1,5 @@
 {
-  description = "Develop Python on Nix with uv";
+  description = "Medved";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
@@ -12,6 +12,24 @@
       forAllSystems = lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
     in
     {
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        rec
+        {
+          medved = pkgs.writeShellApplication {
+            name = "medved";
+            runtimeInputs = [ pkgs.python314 ];
+            text = ''
+              exec python ${./medved.py} "$@"
+            '';
+          };
+          default = medved;
+        }
+      );
+
       devShells = forAllSystems (
         system:
         let
