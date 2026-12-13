@@ -19,36 +19,38 @@
       };
 
       systems = nixpkgs.lib.systems.flakeExposed;
-      forAllSystems = f: nixpkgs.lib.genAttrs systems (
-        system:
-        let
-          pkgs = import nixpkgs {
-            inherit system;
-            overlays = [ overlay ];
-          };
-        in
-        f pkgs system
-      );
+      forAllSystems =
+        f:
+        nixpkgs.lib.genAttrs systems (
+          system:
+          let
+            pkgs = import nixpkgs {
+              inherit system;
+              overlays = [ overlay ];
+            };
+          in
+          f pkgs system
+        );
     in
     {
       overlays.default = overlay;
 
       packages = forAllSystems (
-        pkgs: system:
-          {
-            default = pkgs.medved;
-          }
+        pkgs: system: {
+          default = pkgs.medved;
+        }
       );
 
       devShells = forAllSystems (
         pkgs: system: {
           default = pkgs.mkShell {
             packages = [
+              pkgs.nixfmt
+              pkgs.prek
               pkgs.python314
-              pkgs.uv
               pkgs.ruff
               pkgs.ty
-              pkgs.prek
+              pkgs.uv
             ];
 
             shellHook = ''
@@ -60,10 +62,7 @@
         }
       );
 
-      legacyPackages = forAllSystems
-        (
-          pkgs: system: pkgs
-        );
+      legacyPackages = forAllSystems (pkgs: system: pkgs);
 
       nixosConfigurations.example-system = nixpkgs.lib.nixosSystem {
         specialArgs = { };
