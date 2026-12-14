@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from main import *
+from medved import *
 
 
 # Helper to retrieve immediate match

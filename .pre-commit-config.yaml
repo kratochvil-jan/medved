@@ -19,3 +19,10 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+      - id: nixfmt
+        name: nixfmt
+        entry: nixfmt
+        language: system
+        pass_filenames: true
+        always_run: true
+        files: "\\.nix$"
